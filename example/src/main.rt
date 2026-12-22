@@ -1,0 +1,107 @@
+// Copyright 2026 The aes-gcm-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Seals and opens test cases of the GCM submission, refuses an altered message, and proves that what is sealed opens
+//! again.
+
+#![targets("x86_64-linux")]
+
+use aes_gcm::{Aes128Gcm, Aes256Gcm, Error};
+
+ghost { from Rattle.aes_gcm.specs use fits };
+
+/// Seals a message and opens it again. The contract says that the plaintext comes back, whatever key, nonce and
+/// additional data.
+#[total]
+pub fn there_and_back(key: &[u8; 32], nonce: &[u8; 12], aad: &[u8], text: &[u8]) -> Result<Vec<u8>, Error>
+    requires { fits text.now aad.now ≡ true }
+    ensures { result ≡ Ok text.now }
+{
+    let cipher = Aes256Gcm::new(key);
+    let sealed = cipher.encrypt_payload(nonce, text, aad)?;
+    cipher.decrypt_payload(nonce, &sealed, aad)
+}
+
+#[unconfined]
+fn print_hex(name: &str, bytes: &[u8]) {
+    print!("{}", name);
+    for byte in bytes {
+        print!("{:02x}", byte);
+    }
+    println!("");
+}
+
+/// The example of README.md
+#[unconfined]
+fn readme() {
+    let key = [7u8; 32]; // a real one has to be random and secret
+    let nonce = [9u8; 12]; // never twice with the same key
+    let cipher = Aes256Gcm::new(&key);
+
+    // The encrypted text, and then the tag
+    let sealed = cipher.encrypt_payload(&nonce, b"attack at dawn", b"header").unwrap();
+    let opened = cipher.decrypt_payload(&nonce, &sealed, b"header").unwrap();
+    assert!(opened.as_slice() == b"attack at dawn");
+
+    // One bit changed, and the message is refused. The text stays as it was.
+    let mut text = *b"attack at dawn";
+    let tag = cipher.encrypt_in_place_detached(&nonce, b"header", &mut text).unwrap();
+    let mut changed = text;
+    changed[3] ^= 1;
+    assert!(cipher.decrypt_in_place_detached(&nonce, b"header", &mut changed, &tag).is_err());
+    assert!(cipher.decrypt_in_place_detached(&nonce, b"header", &mut text, &tag).is_ok());
+    assert!(text == *b"attack at dawn");
+    println!("README: {} bytes sealed", sealed.len());
+}
+
+#[unconfined]
+fn main() {
+    readme();
+    let nonce = [0u8; 12];
+    // Test cases 1 and 2 of the GCM submission: AES-128, a key and an IV of zeros
+    let cipher = Aes128Gcm::new(&[0u8; 16]);
+    let mut empty = [0u8; 0];
+    let tag = match cipher.encrypt_in_place_detached(&nonce, &[], &mut empty) {
+        Ok(tag) => tag,
+        Err(_) => [0u8; 16],
+    };
+    print_hex("AES-128-GCM tag, empty text:  ", &tag);
+    assert!(tag == [0x58, 0xe2, 0xfc, 0xce, 0xfa, 0x7e, 0x30, 0x61, 0x36, 0x7f, 0x1d, 0x57, 0xa4, 0xe7, 0x45, 0x5a]);
+    let mut block = [0u8; 16];
+    let tag = match cipher.encrypt_in_place_detached(&nonce, &[], &mut block) {
+        Ok(tag) => tag,
+        Err(_) => [0u8; 16],
+    };
+    print_hex("AES-128-GCM tag, 16 zeros:    ", &tag);
+    assert!(block == [0x03, 0x88, 0xda, 0xce, 0x60, 0xb6, 0xa3, 0x92, 0xf3, 0x28, 0xc2, 0xb9, 0x71, 0xb2, 0xfe, 0x78]);
+    assert!(tag == [0xab, 0x6e, 0x47, 0xd4, 0x2c, 0xec, 0x13, 0xbd, 0xf5, 0x3a, 0x67, 0xb2, 0x12, 0x57, 0xbd, 0xdf]);
+
+    // One bit changed in the text or in the tag: refused, and the text stays as it was
+    let mut changed = block;
+    changed[5] ^= 1;
+    assert!(cipher.decrypt_in_place_detached(&nonce, &[], &mut changed, &tag).is_err());
+    let mut wrong = tag;
+    wrong[3] ^= 0x80;
+    let mut opened = block;
+    assert!(cipher.decrypt_in_place_detached(&nonce, &[], &mut opened, &wrong).is_err());
+    assert!(opened == block);
+    assert!(cipher.decrypt_in_place_detached(&nonce, &[], &mut opened, &tag).is_ok());
+    assert!(opened == [0u8; 16]);
+    println!("altered messages are refused");
+
+    // Test case 14: AES-256
+    let key = [0u8; 32];
+    let mut block = [0u8; 16];
+    let tag = match Aes256Gcm::new(&key).encrypt_in_place_detached(&nonce, &[], &mut block) {
+        Ok(tag) => tag,
+        Err(_) => [0u8; 16],
+    };
+    print_hex("AES-256-GCM tag, 16 zeros:    ", &tag);
+    assert!(block == [0xce, 0xa7, 0x40, 0x3d, 0x4d, 0x60, 0x6b, 0x6e, 0x07, 0x4e, 0xc5, 0xd3, 0xba, 0xf3, 0x9d, 0x18]);
+    assert!(tag == [0xd0, 0xd1, 0xc8, 0xa7, 0x99, 0x99, 0x6b, 0xf0, 0x26, 0x5b, 0x98, 0xb5, 0xd4, 0x8a, 0xb9, 0x19]);
+
+    match there_and_back(&key, &nonce, b"header", b"attack at dawn") {
+        Ok(back) => println!("there and back: {} bytes", back.len()),
+        Err(_) => println!("refused"),
+    }
+}

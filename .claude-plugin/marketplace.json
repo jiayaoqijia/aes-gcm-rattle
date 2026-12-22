@@ -1,0 +1,15 @@
+{
+  "name": "aes-gcm-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use aes-gcm-rattle, the authenticated cipher AES-GCM with proofs, for Rattle.",
+  "plugins": [
+    {
+      "name": "aes-gcm-rattle",
+      "source": "./",
+      "description": "Use aes-gcm-rattle, the authenticated cipher AES-GCM with proofs, for Rattle."
+    }
+  ]
+}

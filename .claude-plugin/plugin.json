@@ -1,0 +1,12 @@
+{
+  "name": "aes-gcm-rattle",
+  "version": "0.1.0",
+  "description": "Use aes-gcm-rattle, the authenticated cipher AES-GCM with proofs, for Rattle.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/aes-gcm-rattle",
+  "repository": "https://github.com/jiayaoqijia/aes-gcm-rattle"
+}

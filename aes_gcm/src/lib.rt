@@ -1,0 +1,20 @@
+// Copyright 2026 The aes-gcm-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! AES-GCM of NIST SP 800-38D, with AES of FIPS 197, nonces of 12 bytes and tags of 16, and the interface of the Rust
+//! crate `aes-gcm`. Each function is proved to compute what the standards define, and decryption is proved to accept
+//! only a message that the key sealed: `specs/Lemmas.antt`.
+//!
+//! **Never use a nonce twice with the same key.** Whoever sees two such messages learns the XOR of their texts, and can
+//! forge tags for that key. Nothing here checks that. Nonces drawn at random may repeat, so the standard allows at
+//! most 2^32 messages per key with them.
+//!
+//! Nothing is proved or measured about timing. In this source, branches and memory accesses depend only on lengths
+//! and on whether the tag is right, but a compiler may add branches.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod aead;
+
+pub use aead::{Aes128Gcm, Aes256Gcm, Error};

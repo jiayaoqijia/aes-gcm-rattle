@@ -1,0 +1,47 @@
+-- Copyright 2026 The aes-gcm-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the crate's interface computes, from GCM of NIST SP 800-38D (`Rattle.gcm.specs.Nist`) with AES of FIPS 197
+-- (`Rattle.aes_core.specs.Fips`), for nonces of 12 bytes and tags of 16.
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌^◌
+from native.Bool use leb, ltb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, ◌&&◌
+from std.List use List, ◌++◌
+from std.Option use Option, none
+from std.Path use ◌≡◌
+
+pub from Rattle.aes_core.specs.Fips use encrypt
+pub from Rattle.gcm.specs.Internal use Holds, KeySize
+pub from Rattle.gcm.specs.Nist use Supported
+pub from Rattle.gcm.specs.Nist use crypt, gcm_ad, gcm_ae, same, tag
+
+-- The most bytes that a text and additional data may have, as in the crate: 2^39 - 256 and 2^64 - 1 bits.
+abbrev pub P_MAX : ℕ
+P_MAX = 2 ^ 36 - 32
+
+abbrev pub A_MAX : ℕ
+A_MAX = 2 ^ 61 - 1
+
+-- That AES with this key gives blocks of 16 bytes. Each key of a cipher does.
+abbrev pub Blocks : List ℕ → Type 0
+Blocks key = (x : List ℕ) → length (encrypt key x) ≡ 16
+
+-- Whether a text and additional data are short enough to be sealed or opened.
+abbrev pub fits : (text aad : List ℕ) → Bool
+fits text aad = leb (length text) P_MAX && leb (length aad) A_MAX
+
+-- A sealed message, as `encrypt` gives it: the ciphertext, and then the tag of 16 bytes. `key` is the AES key.
+abbrev pub seal : (key nonce aad plaintext : List ℕ) → List ℕ
+seal key nonce aad plaintext =
+    (gcm_ae (encrypt key) nonce plaintext aad).0 ++ (gcm_ae (encrypt key) nonce plaintext aad).1
+
+-- What `decrypt` makes of a sealed message: nothing if it is shorter than a tag, if its text or the additional data is
+-- too long, or if the tag is wrong.
+abbrev pub unseal : (key nonce aad sealed : List ℕ) → Option (List ℕ)
+unseal key nonce aad sealed =
+    cond (ltb (length sealed) 16) none
+      (cond (fits (take (length sealed - 16) sealed) aad)
+        (gcm_ad (encrypt key) nonce (take (length sealed - 16) sealed) aad (drop (length sealed - 16) sealed))
+        none)

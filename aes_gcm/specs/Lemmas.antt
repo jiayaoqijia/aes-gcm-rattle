@@ -1,0 +1,120 @@
+-- Copyright 2026 The aes-gcm-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Laws for callers: what `seal` gives, `unseal` takes back, and `unseal` accepts nothing else. Each needs that AES
+-- with the key gives blocks of 16 bytes, which `new` promises.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.aes_core.specs.Fips use encrypt
+from Rattle.aes_gcm.specs.Crate use A_MAX, Blocks, P_MAX, fits, seal, unseal
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from Rattle.gcm.specs.Law use encrypt-size, gctr-undoes
+from Rattle.gcm.specs.Internal use Holds
+from Rattle.gcm.specs.Nist use Supported, crypt, gcm_ad, gcm_ae, gctr, in_64, len, pre_counter, same, subkey, tag
+from Rattle.gcm.types use AES_GCM_KEY
+from Rattle.ghash.specs.Nist use chain, ghash, pad
+from native.Bool use eqb, leb, ltb
+from native.List use drop, drop_left, length, length-append, take, take-append-drop, take_left
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- A key that a cipher keeps gives blocks of 16 bytes.
+pub holds-blocks : (key : List ℕ) (it : AES_GCM_KEY) → Holds key it → Blocks key
+holds-blocks key it holds = encrypt-size key it.aes.keys it.aes.rounds holds.cipher
+
+-- A nonce of 12 bytes and a text and additional data that fit are what the standard supports, and nothing else is.
+pub fits-supported : (nonce text aad : List ℕ) → length nonce ≡ 12 → fits text aad ≡ true → Supported nonce text aad
+fits-supported nonce text aad twelve short =
+    record { iv_least = omega only (twelve); iv_most = omega only (twelve); text_most = grind only (short);
+             aad_most = grind only (short) }
+
+pub supported-fits : (nonce text aad : List ℕ) → Supported nonce text aad → fits text aad ≡ true
+supported-fits nonce text aad s = grind only (s.text_most, s.aad_most)
+
+pub length-big_endian : (count n : ℕ) → length (big_endian count n) ≡ count
+length-big_endian zero n = refl
+length-big_endian (suc count) n = ap suc (length-big_endian count n)
+
+-- A tag has 16 bytes.
+pub length-tag : (key : List ℕ) → Blocks key → (IV A C : List ℕ) → length (tag (encrypt key) IV A C) ≡ 16
+unfolding tag
+length-tag key size IV A C =
+    let CIPH = encrypt key in
+    let Y : List ℕ = pad A ++ pad C ++ in_64 (len A) ++ in_64 (len C) in
+    let S : List ℕ = ghash (subkey CIPH) Y in
+    (gctr-undoes CIPH size (pre_counter CIPH IV) S).0
+    ∙ length-big_endian 16 (chain (of_big_endian (subkey CIPH)) 0 (length Y / 16) Y)
+
+-- Decryption is encryption once more.
+pub crypt-twice : (key : List ℕ) → Blocks key → (IV P : List ℕ)
+    → (length (crypt (encrypt key) IV P) ≡ length P) × (crypt (encrypt key) IV (crypt (encrypt key) IV P) ≡ P)
+crypt-twice key size IV P = gctr-undoes (encrypt key) size _ P
+
+pub same-self : (l : List ℕ) → same l l ≡ true
+unfolding same
+same-self [] = refl
+same-self (x ∷ l) = grind_qf (same-self l)
+
+-- The comparison of the standard is equality.
+pub same-is : (a b : List ℕ) → same a b ≡ true → a ≡ b
+unfolding same
+same-is [] [] is = refl
+same-is [] (y ∷ b) is = absurd (false≢true is)
+same-is (x ∷ a) [] is = absurd (false≢true is)
+same-is (x ∷ a) (y ∷ b) is = ap₂ (λ p l. p ∷ l) (grind_qf is) (same-is a b (grind_qf is))
+
+cond-some : {A : Type 0} (b : Bool) (x : Option A) (p : A) → cond b x none ≡ some p → (b ≡ true) × (x ≡ some p)
+cond-some true x p is = (refl, is)
+cond-some false x p is = absurd (none-ne-some p is)
+
+cond-none : {A : Type 0} (b : Bool) (x : Option A) (p : A) → cond b none x ≡ some p → (b ≡ false) × (x ≡ some p)
+cond-none true x p is = absurd (none-ne-some p is)
+cond-none false x p is = (refl, is)
+
+-- What was sealed opens, if the text and the additional data are short enough.
+pub unseal-seal : (key nonce aad plaintext : List ℕ) → Blocks key → fits plaintext aad ≡ true
+    → unseal key nonce aad (seal key nonce aad plaintext) ≡ some plaintext
+unseal-seal key nonce aad p size short =
+    let CIPH = encrypt key in
+    let C : List ℕ = crypt CIPH nonce p in
+    let T : List ℕ = tag CIPH nonce aad C in
+    let twice = crypt-twice key size nonce p in
+    let lt : length T ≡ 16 = length-tag key size nonce aad C in
+    let ls : length (C ++ T) ≡ length C + 16 = length-append C T ∙ ap (λ n. length C + n) lt in
+    let cut : length (C ++ T) - 16 ≡ length C = omega only (ls) in
+    let long : ltb (length (C ++ T)) 16 ≡ false = grind only (ls) in
+    let front : take (length (C ++ T) - 16) (C ++ T) ≡ C = ap (λ n. take n (C ++ T)) cut ∙ take_left C T in
+    let short_c : fits (take (length (C ++ T) - 16) (C ++ T)) aad ≡ true =
+      ap (λ x. fits x aad) front ∙ grind only (twice.0, short) in
+    let back : drop (length (C ++ T) - 16) (C ++ T) ≡ T = ap (λ n. drop n (C ++ T)) cut ∙ drop_left C T in
+    let decrypted : gcm_ad CIPH nonce (take (length (C ++ T) - 16) (C ++ T)) aad
+          (drop (length (C ++ T) - 16) (C ++ T)) ≡ some p =
+      ap₂ (λ c t. gcm_ad CIPH nonce c aad t) front back
+      ∙ ap (λ b. cond b (some (crypt CIPH nonce C)) none) (same-self T)
+      ∙ ap some twice.1 in
+    ap (λ b. cond b none (cond (fits (take (length (C ++ T) - 16) (C ++ T)) aad)
+          (gcm_ad CIPH nonce (take (length (C ++ T) - 16) (C ++ T)) aad
+            (drop (length (C ++ T) - 16) (C ++ T))) none)) long
+    ∙ ap (λ b. cond b (gcm_ad CIPH nonce (take (length (C ++ T) - 16) (C ++ T)) aad
+            (drop (length (C ++ T) - 16) (C ++ T))) none) short_c
+    ∙ decrypted
+
+-- Only what was sealed opens: a message that `unseal` accepts is the sealed plaintext that it gives. So a message that
+-- differs from every sealed one, as a changed byte of its text or of its tag makes it, is refused.
+pub unseal-authentic : (key nonce aad sealed plaintext : List ℕ) → Blocks key
+    → unseal key nonce aad sealed ≡ some plaintext → sealed ≡ seal key nonce aad plaintext
+unseal-authentic key nonce aad s p size opened =
+    let CIPH = encrypt key in
+    let n : ℕ = length s - 16 in
+    let c : List ℕ = take n s in
+    let t : List ℕ = drop n s in
+    let first = cond-none (ltb (length s) 16) _ p opened in
+    let second = cond-some (fits c aad) _ p first.1 in
+    let third = cond-some (same t (tag CIPH nonce aad c)) (some (crypt CIPH nonce c)) p second.1 in
+    let is_p : crypt CIPH nonce c ≡ p = some-injective _ _ third.1 in
+    let back : crypt CIPH nonce p ≡ c = ap (crypt CIPH nonce) (sym is_p) ∙ (crypt-twice key size nonce c).1 in
+    let right : t ≡ tag CIPH nonce aad c = same-is t (tag CIPH nonce aad c) third.0 in
+    sym (take-append-drop n s)
+    ∙ ap₂ (λ x y. x ++ y) (sym back) (right ∙ ap (tag CIPH nonce aad) (sym back))
